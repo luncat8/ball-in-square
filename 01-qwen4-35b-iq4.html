@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>square1 + hole1 — xy-wrap elastic ball</title>
+	<style>
+		html,body{margin:0;background:#0d0d12;color:#ddd;font:13px/1.5 monospace}
+		#ui{padding:8px 12px}
+		canvas{display:block;margin:0 auto;background:#15151f;border:1px solid #333}
+	</style>
+</head>
+<body>
+	<div id="ui">
+		<label><input type="checkbox" id="rot"> square1 free rotation</label>
+		&nbsp; I = <span id="ival"></span> (analytic, constant)
+		&nbsp; <span id="hud"></span>
+	</div>
+	<canvas id="cv" width="1024" height="1024"></canvas>
+<script>
+'use strict';
+// ---------- constants ---------------------------------------------
+const W = 1024;              // field, xy-wrap
+const SUBSTEPS = 8;          // anti-tunneling
+const A = 200;               // square1 outer size
+const B = 100;               // hole1 size (centered → 50px walls)
+const M_SQ = 1, M_BALL = 1;
+const R = 5;                 // ball radius (10px diameter)
+
+// Analytic moment of inertia of a square annulus (outer A, inner B):
+// I = m * (A^2 + B^2) / 12   (from ∫r²dm over the plate minus the hole)
+// Computed ONCE from shape+mass — the checkbox never changes I.
+const I = M_SQ * (A * A + B * B) / 12;
+
+// ---------- state --------------------------------------------------
+const sq = { x: W / 2, y: W / 2, vx: 37, vy: 23, a: 0, w: 0, locked: true };
+const ball = { x: W / 2, y: W / 2, vx: 130, vy: -90 }; // starts centered in hole1
+
+const rotEl = document.getElementById('rot');
+rotEl.addEventListener('change', () => {
+	// only flips the lock; I, angle, linear state untouched → inertia preserved
+	sq.locked = !rotEl.checked;
+	if (sq.locked) sq.w = 0;   // lock engages: rotation frozen
+});
+
+// ---------- xy-wrap helpers ----------------------------------------
+const wrap = p => ((p % W) + W) % W;
+// nearest-image offset: the fix for the classic square1 wrap-xy bug —
+// naive (ball - sq) explodes at the seam and breaks collisions there
+const nearest = d => d - W * Math.round(d / W);
+
+// ---------- physics -------------------------------------------------
+function step(dt) {
+	// translation always free (dynamic, wraps); rotation only if unlocked
+	if (!sq.locked) sq.a += sq.w * dt;
+	sq.x = wrap(sq.x + sq.vx * dt);
+	sq.y = wrap(sq.y + sq.vy * dt);
+	ball.x = wrap(ball.x + ball.vx * dt);
+	ball.y = wrap(ball.y + ball.vy * dt);
+	resolveHole();
+}
+
+function resolveHole() {
+	// wrap-safe offset, then into hole1's local (un-rotated) frame
+	const dx = nearest(ball.x - sq.x);
+	const dy = nearest(ball.y - sq.y);
+	const ca = Math.cos(sq.a), sa = Math.sin(sq.a);
+	let lx = dx * ca + dy * sa;
+	let ly = -dx * sa + dy * ca;
+	const lim = B / 2 - R;     // 45 — hole convex → per-axis clamp is exact
+	let moved = false;
+
+	// x-walls at local x = ±B/2
+	for (let i = 0; i < 2; i++) {
+		const sg = i ? -1 : 1;
+		if (sg * lx <= lim) continue;
+		lx = sg * lim;         // positional correction — no clipping/tunneling
+		moved = true;
+		const nx = -sg * ca, ny = -sg * sa;               // inward normal, world
+		const rx = sg * (B / 2) * ca - ly * sa;           // contact rel. center
+		const ry = sg * (B / 2) * sa + ly * ca;
+		// wall contact velocity: translation + (rotation only if unlocked)
+		const vwx = sq.vx + (sq.locked ? 0 : -sq.w * ry);
+		const vwy = sq.vy + (sq.locked ? 0 :  sq.w * rx);
+		const vn = (ball.vx - vwx) * nx + (ball.vy - vwy) * ny;
+		if (vn < 0) {           // approaching wall
+			const rcn = rx * ny - ry * nx;
+			// effective inverse mass: ball + square (locked body adds no rot term)
+			const invM = 1 / M_BALL + 1 / M_SQ + (sq.locked ? 0 : rcn * rcn / I);
+			// exact elastic impulse (e=1, frictionless), no rounding, no loss
+			const j = -2 * vn / invM;
+			ball.vx += j * nx / M_BALL;
+			ball.vy += j * ny / M_BALL;
+			sq.vx  -= j * nx / M_SQ;          // reaction force on square1
+			sq.vy  -= j * ny / M_SQ;
+			if (!sq.locked) sq.w -= j * rcn / I;   // reaction torque, uses analytic I
+		}
+	}
+	// y-walls at local y = ±B/2
+	for (let i = 0; i < 2; i++) {
+		const sg = i ? -1 : 1;
+		if (sg * ly <= lim) continue;
+		ly = sg * lim;
+		moved = true;
+		const nx = sg * sa, ny = -sg * ca;
+		const rx = lx * ca - sg * (B / 2) * sa;
+		const ry = lx * sa + sg * (B / 2) * ca;
+		const vwx = sq.vx + (sq.locked ? 0 : -sq.w * ry);
+		const vwy = sq.vy + (sq.locked ? 0 :  sq.w * rx);
+		const vn = (ball.vx - vwx) * nx + (ball.vy - vwy) * ny;
+		if (vn < 0) {
+			const rcn = rx * ny - ry * nx;
+			const invM = 1 / M_BALL + 1 / M_SQ + (sq.locked ? 0 : rcn * rcn / I);
+			const j = -2 * vn / invM;
+			ball.vx += j * nx / M_BALL;
+			ball.vy += j * ny / M_BALL;
+			sq.vx  -= j * nx / M_SQ;
+			sq.vy  -= j * ny / M_SQ;
+			if (!sq.locked) sq.w -= j * rcn / I;
+		}
+	}
+
+	if (moved) {   // write corrected position back, through the wrap seam
+		ball.x = wrap(sq.x + lx * ca - ly * sa);
+		ball.y = wrap(sq.y + lx * sa + ly * ca);
+	}
+}
+
+// ---------- render ----------------------------------------------------
+const ctx = document.getElementById('cv').getContext('2d');
+
+function drawSquareAt(cx, cy) {
+	ctx.save();
+	ctx.translate(cx, cy);
+	ctx.rotate(sq.a);
+	ctx.fillStyle = '#3d8b6d';
+	ctx.beginPath();
+	ctx.rect(-A / 2, -A / 2, A, A);
+	ctx.rect(-B / 2, -B / 2, B, B);
+	ctx.fill('evenodd');       // hole1 punched out
+	ctx.strokeStyle = '#7fd8ff';
+	ctx.strokeRect(-B / 2, -B / 2, B, B);
+	ctx.restore();
+}
+
+function draw() {
+	ctx.fillStyle = '#15151f';
+	ctx.fillRect(0, 0, W, W);
+	for (let ox = -W; ox <= W; ox += W)     // wrapped copies → seamless seam
+		for (let oy = -W; oy <= W; oy += W)
+			drawSquareAt(sq.x + ox, sq.y + oy);
+	ctx.fillStyle = '#ffd35c';
+	for (let ox = -W; ox <= W; ox += W)
+		for (let oy = -W; oy <= W; oy += W) {
+			ctx.beginPath();
+			ctx.arc(ball.x + ox, ball.y + oy, R, 0, 7);
+			ctx.fill();
+		}
+}
+
+// ---------- loop ---------------------------------------------------------
+const hud = document.getElementById('hud');
+document.getElementById('ival').textContent = I.toFixed(4);
+
+let last = performance.now();
+function frame(t) {
+	const dt = Math.min((t - last) / 1000, 1 / 20);
+	last = t;
+	for (let i = 0; i < SUBSTEPS; i++) step(dt / SUBSTEPS);
+	draw();
+	hud.textContent =
+		`ball=(${ball.vx.toFixed(1)},${ball.vy.toFixed(1)})  ` +
+		`sq=(${sq.vx.toFixed(1)},${sq.vy.toFixed(1)})  ` +
+		`ω=${sq.w.toFixed(3)}  θ=${sq.a.toFixed(2)}  ` +
+		`[${sq.locked ? 'LOCKED' : 'FREE'}]`;
+	requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
