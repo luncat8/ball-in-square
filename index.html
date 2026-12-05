@@ -357,12 +357,11 @@
 				<span class="tag ok">Wrap-safe</span>
 				<span class="tag ok">No tunneling</span>
 			</div>
-			<div class="desc">Compact 179-line rigid body: ball in world coordinates with nearest-image wrap (<code>:49</code>), per-axis clamp against the hole half-width <code>B/2−R</code> (<code>:69</code>), 8 sub-steps, and a two-body elastic impulse that adds the rotational term only when unlocked. Translation and the collision response are exact; the frame inertia is not.</div>
+			<div class="desc">Compact 179-line rigid body: world-coord ball with nearest-image wrap (<code>:49</code>), per-axis clamp to the hole half-width <code>B/2−R</code> (<code>:69</code>), 8 sub-steps, and a two-body elastic impulse with a rotation-lock toggle. Translation and the collision response are exact; the inertia is not.</div>
 			<ul class="issues">
-				<li><b>Hard check <code>analytic inertia</code> FAILS</b> — <code>:32</code> computes <code>I = M_SQ·(A²+B²)/12 = 4166.67</code>, but a square annulus is <code>ρ(A⁴−a⁴)/6 = (A²+B²)/6 = 8333.33</code> (<code>test/README.md:36</code>); <code>/12</code> is the solid-plate formula, a factor-2 error. Harness: I=4166.67 vs 8333.33, rel 50.00%.</li>
-				<li>The same wrong <code>I</code> is the torque denominator at <code>:88,:95,:112,:118</code>, so an unlocked wall hit spins the frame ~2× too fast; <code>spin coupling</code> and <code>energy during spin</code> still pass only because the dynamics are self-consistent with the wrong <code>I</code> (KE drift 6.66e-16).</li>
-				<li><code>angular momentum (COM)</code> warns (|dL| 17576, soft — expected at asymmetric two-point corner contacts).</li>
-				<li>Containment 45.894 px (limit 45, overshoot 0.894 ≤ 2 → pass); no teleport, time fidelity 0.972, KE and linear momentum exact.</li>
+				<li><b>Hard check <code>analytic inertia</code> FAILS</b> — <code>:32</code> uses <code>I = M_SQ·(A²+B²)/12 = 4166.67</code>, but an annulus is <code>(A²+B²)/6 = 8333.33</code> (<code>test/README.md:36</code>); <code>/12</code> is the solid-plate formula (2× low). Same <code>I</code> is the torque denominator (<code>:88,:95,:112,:118</code>), so unlocked hits spin ~2× fast — <code>spin coupling</code>/<code>energy during spin</code> pass only as self-consistent (KE drift 6.66e-16).</li>
+				<li>Lock zeroes <code>ω</code> (<code>:42</code>), discarding ½Iω²; no conservation HUD (live v/ω/θ only); no <em>|v|</em> cap — 8 sub-steps + post-hoc clamp only.</li>
+				<li>Pass: containment 45.894 px (limit 45, +0.894 ≤ 2), no teleport, fidelity 0.972, KE and <code>Σp</code> exact; <code>angular momentum (COM)</code> soft warn (asymmetric corner).</li>
 			</ul>
 		</div>
 
